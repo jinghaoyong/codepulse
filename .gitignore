@@ -40,3 +40,9 @@ testem.log
 # System files
 .DS_Store
 Thumbs.db
+
+# Generated Firebase client configuration and local env values
+/src/assets/codepulse-firebase-config.js
+.env
+.env.local
+.env.*.local

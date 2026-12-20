@@ -1,5 +1,5 @@
 import { Component } from '@angular/core';
-import { getMessaging, getToken } from "firebase/messaging";
+import { getMessaging, getToken, isSupported } from "firebase/messaging";
 import { environment } from 'src/environments/environment';
 import { AuthService } from './features/auth/services/auth.service';
 
@@ -22,18 +22,15 @@ export class AppComponent {
   }
 
   title = 'codepulse';
-  requestPermission() {
-    const messaging = getMessaging();
-    getToken(messaging, { vapidKey: environment.firebaseConfig.vpaidKey }).then(
-      (currentToken) => {
-        if (currentToken) {
-          console.log("yeah we have the token");
-          console.log(currentToken);
-        } else {
-          console.log("we have a problem")
-        }
-      }
-    )
+  async requestPermission() {
+    if (!environment.firebaseConfig.vpaidKey) return;
+    try {
+      if (!(await isSupported())) return;
+      const messaging = getMessaging();
+      await getToken(messaging, { vapidKey: environment.firebaseConfig.vpaidKey });
+    } catch (error) {
+      console.warn('Firebase messaging is unavailable:', error);
+    }
   }
 }
 

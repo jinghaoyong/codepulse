@@ -45,3 +45,7 @@ to push code to github :
 
 
 
+
+## Vercel deployment and Firebase configuration
+
+The default deployment branch is `master`. The Vercel build runs `npm run build`, which generates the Firebase web configuration used by the Angular app and its messaging service worker. Configure the variables listed in `.env.example` in Vercel Project Settings > Environment Variables and redeploy. Empty values or the literal string `null` are treated as missing: the site displays a setup message until Firebase is configured. Measurement ID and VAPID key are optional; messaging is skipped without a VAPID key. These variables are public Firebase Web SDK configuration, not private service account credentials. For local development, export the same variables before running `npm start` or `npm run build`. Add the deployment domain to Firebase Authentication's authorized domains if Google sign-in is enabled.

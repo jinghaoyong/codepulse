@@ -26,13 +26,12 @@ import { ModalComponent } from './shared/components/modal/modal/modal.component'
 import { AntdDesignModule } from './shared/antd-design/antd-design-module.module';
 import { SpinnerComponent } from './shared/components/spinner/spinner.component';
 import { environment } from '../environments/environment';
-import { initializeApp } from 'firebase/app';
 import { ComponentModule } from './shared/components/component.module';
 import { RouterModule } from '@angular/router';
 import { AngularFireModule, FIREBASE_OPTIONS } from '@angular/fire/compat';
 import { AngularFireAuthModule } from '@angular/fire/compat/auth';
 import { AuthService } from './features/auth/services/auth.service';
-initializeApp(environment.firebaseConfig);
+
 
 registerLocaleData(en);
 
