@@ -11,7 +11,7 @@ npm run dev
 npm run build
 ```
 
-**Interactive demo:** Try Admin Dashboard or Try Branch Staff. The fictional data is stored in this browser only; users can switch roles, add/edit/archive records, submit transaction evidence, approve stocktakes and export CSV. Do not enter real business data into browser demo mode.
+**Interactive demo:** The public link opens directly as Branch staff with no real account required. Open the sidebar to switch roles. If logged out from the demo, tap Sign in to demo to re-enter without credentials. An optional desktop phone preview is available at `/?mobile-preview=375x667`. The fictional data is stored in this browser only; users can switch roles, add/edit/archive records, submit transaction evidence, approve stocktakes and export CSV. Do not enter real business data into browser demo mode.
 
 **Connected workspace:** sign in by verified email/password or Google; create your own workspace as its admin or join by invitation. Each workspace has an independent branch, item, balance and transaction ledger. Load fictional demo data if the workspace is empty. Admin assigns manager (read-only) or staff (one branch) to an email address and shares the workspace invite. Disabling membership blocks cloud access; users cannot self-assign admin roles within another workspace. Firebase Auth identities are managed by Firebase Console, not deleted by workspace CRUD.
 
