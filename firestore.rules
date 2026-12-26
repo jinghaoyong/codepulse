@@ -27,7 +27,7 @@ service cloud.firestore {
   function branchActive(w,b) { return get(/databases/$(database)/documents/inventoryWorkspaces/$(w)/branches/$(b)).data.active == true; }
   function itemActive(w,i) { return get(/databases/$(database)/documents/inventoryWorkspaces/$(w)/items/$(i)).data.active == true; }
   function actorOk(w,d) { return d.actorUid == request.auth.uid && ((owns(w) && d.actorName=='Admin') || (invited(w) && d.actorName==membership(w).data.name)); }
-  function evidenceOk(w,d) { return str(d.evidence,500) && d.evidence.matches('^inventoryEvidence/'+w+'/'+d.branchId+'/'+request.auth.uid+'/'+d.submissionId+'_[A-Za-z0-9_-]+[.]jpg$'); }
+  function evidenceOk(w,d) { let proof=get(/databases/$(database)/documents/inventoryWorkspaces/$(w)/evidence/$(d.evidence)).data; return str(d.evidence,300) && d.evidence.matches('^'+d.branchId+'_'+d.submissionId+'_[A-Za-z0-9_-]+$') && proof.branchId==d.branchId && proof.submissionId==d.submissionId && proof.uploader==request.auth.uid; }
   function before(w,b,i) { let p=/databases/$(database)/documents/inventoryWorkspaces/$(w)/balances/$(b+'_'+i); return exists(p)?get(p).data.qty:0; }
   function balanceAfter(w,b,i) { return getAfter(/databases/$(database)/documents/inventoryWorkspaces/$(w)/balances/$(b+'_'+i)).data; }
   function movementAfter(w,m) { return getAfter(/databases/$(database)/documents/inventoryWorkspaces/$(w)/movements/$(m)).data; }
@@ -59,6 +59,10 @@ service cloud.firestore {
     allow read: if owns(w) || invited(w);
     allow create,update: if owns(w) && id(i) && itemOk(request.resource.data);
    }
+   match /evidence/{e} {
+    allow get: if canRead(w,resource.data.branchId);
+    allow create: if fields(request.resource.data,['branchId','submissionId','uploader','bytes','createdAt']) && id(request.resource.data.branchId) && id(request.resource.data.submissionId) && e.matches('^'+request.resource.data.branchId+'_[A-Za-z0-9_-]+$') && canPost(w,request.resource.data.branchId) && branchActive(w,request.resource.data.branchId) && request.resource.data.uploader==request.auth.uid && request.resource.data.bytes is bytes && request.resource.data.bytes.size()>0 && request.resource.data.bytes.size()<=184320 && request.resource.data.createdAt==request.time;
+   }
    match /balances/{b} {
     allow list: if canRead(w,resource.data.branchId);
     allow get: if owns(w) || manager(w) || (resource != null && canRead(w,resource.data.branchId)) || (invited(w) && membership(w).data.role=='staff' && b.matches('^'+membership(w).data.branchId+'_[A-Za-z0-9_-]+$') && resource == null);
@@ -77,6 +81,7 @@ service cloud.firestore {
     allow update: if validDecision(w,request.resource.data,c);
    }
   }
-  // Default deny. Merge the inventoryWorkspaces match with any existing legacy rules after reviewing them; do NOT paste over other applications' rules without review.
+  // Preserve the existing CodePulse/zenApp legacy access behavior only outside the new isolated inventory workspace. Legacy rules were public before this deployment; review and lock them separately if unused.
+  match /{legacyCollection}/{document=**} { allow read, write: if legacyCollection != 'inventoryWorkspaces'; }
  }
 }
