@@ -1,11 +1,11 @@
 {
-  "framework": "angular",
-  "installCommand": "npm ci --legacy-peer-deps",
+  "framework": "vite",
   "buildCommand": "npm run build",
+  "installCommand": "npm ci --no-audit --no-fund",
   "outputDirectory": "dist",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!assets/|manifest.webmanifest|icon.svg).*)",
       "destination": "/index.html"
     }
   ]

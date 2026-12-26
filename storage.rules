@@ -1,0 +1,16 @@
+rules_version = '2';
+service firebase.storage {
+ match /b/{bucket}/o {
+  function signed() { return request.auth != null; }
+  function owner(w) { return signed() && request.auth.uid == w && request.auth.token.email_verified==true; }
+  function member(w) { return firestore.get(/databases/(default)/documents/inventoryWorkspaces/$(w)/members/$(request.auth.token.email)).data; }
+  function invited(w) { return signed() && request.auth.token.email is string && request.auth.token.email_verified == true && member(w).active == true; }
+  function staff(w,b) { return invited(w) && member(w).role=='staff' && member(w).branchId==b; }
+  function canRead(w,b) { return owner(w) || (invited(w) && member(w).role=='manager') || staff(w,b); }
+  match /inventoryEvidence/{workspace}/{branch}/{uploader}/{file} {
+   allow read: if canRead(workspace,branch);
+   allow create: if signed() && request.auth.uid==uploader && (owner(workspace) || staff(workspace,branch)) && file.matches('^[A-Za-z0-9_-]+[.]jpg$') && request.resource.contentType=='image/jpeg' && request.resource.size>0 && request.resource.size<=1024*1024;
+   // No client overwrite or delete: posted evidence remains immutable.
+  }
+ }
+}

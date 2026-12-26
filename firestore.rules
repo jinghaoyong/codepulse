@@ -1,0 +1,82 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  // Smart Inventory v1: isolated owner-created workspaces. Existing CodePulse collections are not used.
+  // workspace: ownerUid, company, createdAt; members (email document ID): email,name,role,branchId,active.
+  // branches: name,code,active; items: name,sku,unit,category,min,active.
+  // balances: branchId,itemId,qty,lastMovementId,updatedAt. Movements: immutable arithmetic + evidence + actor + timestamps.
+  // counts: immutable observation plus one authorised decision. All stock numbers are bounded decimal quantities.
+  function signed() { return request.auth != null; }
+  function owns(w) { return signed() && request.auth.uid == w && request.auth.token.email_verified==true; }
+  function membership(w) { return get(/databases/$(database)/documents/inventoryWorkspaces/$(w)/members/$(request.auth.token.email)); }
+  function invited(w) { return signed() && request.auth.token.email is string && request.auth.token.email_verified == true && membership(w).data.active == true; }
+  function manager(w) { return invited(w) && membership(w).data.role == 'manager'; }
+  function staff(w,b) { return invited(w) && membership(w).data.role == 'staff' && membership(w).data.branchId == b; }
+  function canRead(w,b) { return owns(w) || manager(w) || staff(w,b); }
+  function canPost(w,b) { return owns(w) || staff(w,b); }
+  function str(v,n) { return v is string && v.size() > 0 && v.size() <= n; }
+  function opt(v,n) { return v is string && v.size() <= n; }
+  function id(v) { return str(v,128) && v.matches('^[A-Za-z0-9_-]+$'); }
+  function qty(v) { return v is number && v >= 0 && v <= 1000000; }
+  function equal(a,b) { return math.abs(a-b) < 0.000001; }
+  function fields(d,f) { return d.keys().hasAll(f) && d.keys().hasOnly(f); }
+  function workspaceOk(d,w) { return fields(d,['ownerUid','company','createdAt']) && d.ownerUid==w && str(d.company,80) && d.createdAt is timestamp; }
+  function branchOk(d) { return fields(d,['name','code','active']) && str(d.name,80) && str(d.code,20) && d.active is bool; }
+  function itemOk(d) { return fields(d,['name','sku','unit','category','min','active']) && str(d.name,80) && str(d.sku,30) && str(d.unit,20) && str(d.category,40) && qty(d.min) && d.active is bool; }
+  function memberOk(d,e) { return fields(d,['email','name','role','branchId','active']) && str(e,160) && d.email==e && e.matches('^[^@ /]+@[^@ /]+[.][^@ /]+$') && str(d.name,80) && d.active is bool && ((d.role=='staff' && id(d.branchId)) || (d.role=='manager' && d.branchId=='')); }
+  function branchActive(w,b) { return get(/databases/$(database)/documents/inventoryWorkspaces/$(w)/branches/$(b)).data.active == true; }
+  function itemActive(w,i) { return get(/databases/$(database)/documents/inventoryWorkspaces/$(w)/items/$(i)).data.active == true; }
+  function actorOk(w,d) { return d.actorUid == request.auth.uid && ((owns(w) && d.actorName=='Admin') || (invited(w) && d.actorName==membership(w).data.name)); }
+  function evidenceOk(w,d) { return str(d.evidence,500) && d.evidence.matches('^inventoryEvidence/'+w+'/'+d.branchId+'/'+request.auth.uid+'/'+d.submissionId+'_[A-Za-z0-9_-]+[.]jpg$'); }
+  function before(w,b,i) { let p=/databases/$(database)/documents/inventoryWorkspaces/$(w)/balances/$(b+'_'+i); return exists(p)?get(p).data.qty:0; }
+  function balanceAfter(w,b,i) { return getAfter(/databases/$(database)/documents/inventoryWorkspaces/$(w)/balances/$(b+'_'+i)).data; }
+  function movementAfter(w,m) { return getAfter(/databases/$(database)/documents/inventoryWorkspaces/$(w)/movements/$(m)).data; }
+  function countBefore(w,c) { return get(/databases/$(database)/documents/inventoryWorkspaces/$(w)/counts/$(c)).data; }
+  function countAfter(w,c) { return getAfter(/databases/$(database)/documents/inventoryWorkspaces/$(w)/counts/$(c)).data; }
+  function validBalance(d,b) { return fields(d,['branchId','itemId','qty','lastMovementId','updatedAt']) && id(d.branchId) && id(d.itemId) && b==d.branchId+'_'+d.itemId && qty(d.qty) && str(d.lastMovementId,300) && d.updatedAt==request.time; }
+  function linkedBalance(w,d) { let m=movementAfter(w,d.lastMovementId); return !exists(/databases/$(database)/documents/inventoryWorkspaces/$(w)/movements/$(d.lastMovementId)) && m.branchId==d.branchId && m.itemId==d.itemId && equal(m.after,d.qty) && m.createdAt==request.time; }
+  function commonMovement(d) { return fields(d,['submissionId','branchId','itemId','type','qty','before','after','delta','actorUid','actorName','remark','evidence','createdAt','countId']) && str(d.submissionId,200) && id(d.branchId) && id(d.itemId) && qty(d.qty) && qty(d.before) && qty(d.after) && d.delta is number && d.delta>=-1000000 && d.delta<=1000000 && equal(d.after,d.before+d.delta) && str(d.actorUid,128) && str(d.actorName,80) && opt(d.remark,300) && opt(d.evidence,500) && opt(d.countId,250) && d.createdAt==request.time; }
+  function normalMovement(w,d,m) { return m==d.branchId+'_'+d.submissionId+'_'+d.itemId && d.countId=='' && d.qty>0 && ((d.type=='IN' && equal(d.delta,d.qty) && evidenceOk(w,d)) || (d.type=='OUT' && equal(d.delta,-d.qty) && evidenceOk(w,d)) || (d.type=='OPENING' && owns(w) && !exists(/databases/$(database)/documents/inventoryWorkspaces/$(w)/balances/$(d.branchId+'_'+d.itemId)) && equal(d.delta,d.qty) && d.evidence=='' && str(d.remark,300))); }
+  function adjustment(w,d,m) { let c=countBefore(w,d.countId); let after=countAfter(w,d.countId); return owns(w) && d.type=='ADJUST' && str(d.countId,250) && m=='count_'+d.countId && c.status=='pending' && c.branchId==d.branchId && c.itemId==d.itemId && c.counted==d.qty && equal(d.before,c.expected) && equal(d.after,c.counted) && d.evidence==c.evidence && after.status=='approved' && after.movementId==m && after.decisionBy==request.auth.uid && after.decisionAt==request.time; }
+  function validMovement(w,d,m) { let bal=balanceAfter(w,d.branchId,d.itemId); return commonMovement(d) && canPost(w,d.branchId) && actorOk(w,d) && branchActive(w,d.branchId) && itemActive(w,d.itemId) && equal(d.before,before(w,d.branchId,d.itemId)) && bal.lastMovementId==m && equal(bal.qty,d.after) && (normalMovement(w,d,m) || adjustment(w,d,m)); }
+  function countSchema(d) { return fields(d,['submissionId','branchId','itemId','expected','counted','actorUid','actorName','remark','evidence','createdAt','status','decisionAt','decisionBy','movementId']) && str(d.submissionId,200) && id(d.branchId) && id(d.itemId) && qty(d.expected) && qty(d.counted) && str(d.actorUid,128) && str(d.actorName,80) && opt(d.remark,300) && str(d.evidence,500) && d.createdAt is timestamp && d.status in ['pending','approved','rejected'] && (d.decisionAt==null || d.decisionAt is timestamp) && opt(d.decisionBy,128) && opt(d.movementId,300); }
+  function validCount(w,d,c) { return countSchema(d) && c==d.branchId+'_'+d.submissionId+'_'+d.itemId && canPost(w,d.branchId) && actorOk(w,d) && branchActive(w,d.branchId) && itemActive(w,d.itemId) && equal(d.expected,before(w,d.branchId,d.itemId)) && evidenceOk(w,d) && d.createdAt==request.time && d.status=='pending' && d.decisionAt==null && d.decisionBy=='' && d.movementId==''; }
+  function validDecision(w,d,c) { return countSchema(d) && resource.data.status=='pending' && owns(w) && d.diff(resource.data).affectedKeys().hasOnly(['status','decisionAt','decisionBy','movementId']) && d.decisionAt==request.time && d.decisionBy==request.auth.uid && ((d.status=='rejected' && d.movementId=='') || (d.status=='approved' && d.movementId=='count_'+c && movementAfter(w,d.movementId).countId==c && movementAfter(w,d.movementId).createdAt==request.time)); }
+  match /inventoryWorkspaces/{w} {
+   allow get: if owns(w) || invited(w);
+   allow create: if owns(w) && workspaceOk(request.resource.data,w) && request.resource.data.createdAt==request.time;
+   allow update: if owns(w) && workspaceOk(request.resource.data,w) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['company']);
+   match /members/{e} {
+    allow get: if owns(w) || (signed() && request.auth.token.email_verified==true && request.auth.token.email==e);
+    allow list: if owns(w);
+    allow create,update: if owns(w) && memberOk(request.resource.data,e);
+   }
+   match /branches/{b} {
+    allow read: if canRead(w,b);
+    allow create,update: if owns(w) && id(b) && branchOk(request.resource.data);
+   }
+   match /items/{i} {
+    allow read: if owns(w) || invited(w);
+    allow create,update: if owns(w) && id(i) && itemOk(request.resource.data);
+   }
+   match /balances/{b} {
+    allow list: if canRead(w,resource.data.branchId);
+    allow get: if owns(w) || manager(w) || (resource != null && canRead(w,resource.data.branchId)) || (invited(w) && membership(w).data.role=='staff' && b.matches('^'+membership(w).data.branchId+'_[A-Za-z0-9_-]+$') && resource == null);
+    allow create: if validBalance(request.resource.data,b) && canPost(w,request.resource.data.branchId) && linkedBalance(w,request.resource.data);
+    allow update: if validBalance(request.resource.data,b) && canPost(w,request.resource.data.branchId) && request.resource.data.branchId==resource.data.branchId && request.resource.data.itemId==resource.data.itemId && linkedBalance(w,request.resource.data);
+   }
+   match /movements/{m} {
+    allow list: if canRead(w,resource.data.branchId);
+    allow get: if owns(w) || manager(w) || (resource != null && canRead(w,resource.data.branchId)) || (invited(w) && membership(w).data.role=='staff' && m.matches('^'+membership(w).data.branchId+'_[A-Za-z0-9_-]+$') && resource == null);
+    allow create: if validMovement(w,request.resource.data,m);
+   }
+   match /counts/{c} {
+    allow list: if canRead(w,resource.data.branchId);
+    allow get: if owns(w) || manager(w) || (resource != null && canRead(w,resource.data.branchId)) || (invited(w) && membership(w).data.role=='staff' && c.matches('^'+membership(w).data.branchId+'_[A-Za-z0-9_-]+$') && resource == null);
+    allow create: if validCount(w,request.resource.data,c);
+    allow update: if validDecision(w,request.resource.data,c);
+   }
+  }
+  // Default deny. Merge the inventoryWorkspaces match with any existing legacy rules after reviewing them; do NOT paste over other applications' rules without review.
+ }
+}
